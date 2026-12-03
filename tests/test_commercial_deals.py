@@ -29,8 +29,12 @@ class CommercialDeals(unittest.TestCase):
                       (PNU, t))
             c.execute("INSERT INTO core.dim_zone (zone_cd, code_system, zone_name, source, asof) "
                       "VALUES ('T-CD1', 'vworld_lup', '일반상업지역', 't-cd', %s)", (t,))
+            # 건축물대장은 제2종일반주거로 적혀 있어도 V-World 토지이용계획(일반상업)이 있으면 그것만 씀
+            c.execute("INSERT INTO core.dim_zone (zone_cd, code_system, zone_name, source, asof) "
+                      "VALUES ('T-CD2', 'vworld_lup', '제2종일반주거지역', 't-cd', %s)", (t,))
             c.execute("INSERT INTO core.bridge_parcel_zone (pnu, zone_cd, overlap, source, asof) "
-                      "VALUES (%s, 'T-CD1', '포함', '건축물대장', %s)", (PNU, t))
+                      "VALUES (%s, 'T-CD1', '포함', 'V-World 토지이용계획', %s), (%s, 'T-CD2', '포함', '건축물대장', %s)",
+                      (PNU, t, PNU, t))
             run_id = c.execute("INSERT INTO ops.ingest_run (source_id) VALUES ('dg_nrg_trade') RETURNING run_id").fetchone()[0]
             cls.run_id = run_id
             deals = [  # (번호, 법정동, 며칠 전, 금액(원), 건물면적, 해제, 원본 항목)
@@ -62,7 +66,7 @@ class CommercialDeals(unittest.TestCase):
             c.execute("DELETE FROM ops.ingest_run WHERE run_id = %s", (getattr(cls, "run_id", -1),))
             c.execute("DELETE FROM core.fact_deal WHERE deal_id LIKE 't-cd-%'")
             c.execute("DELETE FROM core.bridge_parcel_zone WHERE pnu = %s", (PNU,))
-            c.execute("DELETE FROM core.dim_zone WHERE zone_cd = 'T-CD1'")
+            c.execute("DELETE FROM core.dim_zone WHERE zone_cd IN ('T-CD1', 'T-CD2')")
             c.execute("DELETE FROM core.dim_parcel WHERE pnu = %s", (PNU,))
             c.execute("DELETE FROM core.dim_region WHERE source = 't-cd'")
 
@@ -90,6 +94,24 @@ class CommercialDeals(unittest.TestCase):
         r = self.rows(PNU, 24, False, 1)
         self.assertEqual((len(r), r[0]["row_total"]), (1, 2), "자르기 전 전체 건수는 그대로")
         self.assertEqual(self.rows("역삼동 601"), [], "PNU가 아니면 0줄")
+        self.assertEqual(self.rows("9996210100106020000"), [], "형식은 맞아도 필지 목록에 없는 번호면 0줄")
+
+    def test_touching_vworld_row_does_not_hide_building_zone(self):
+        """V-World 줄이 「접함」뿐이면 건축물대장 지역지구(일반상업)를 씀"""
+        p2 = "9996210100106030000"
+        t = datetime.date.today()
+        with self.psycopg.connect(DSN) as c:
+            c.execute("INSERT INTO core.dim_parcel (pnu, lawd_cd, jibun, source, asof) VALUES (%s, '9996210100', '603', 't-cd', %s)",
+                      (p2, t))
+            c.execute("INSERT INTO core.bridge_parcel_zone (pnu, zone_cd, overlap, source, asof) "
+                      "VALUES (%s, 'T-CD2', '접함', 'V-World 토지이용계획', %s), (%s, 'T-CD1', '포함', '건축물대장', %s)",
+                      (p2, t, p2, t))
+        try:
+            self.assertEqual([r["building_use"] for r in self.rows(p2, 24, True)], ["업무"])
+        finally:
+            with self.psycopg.connect(DSN) as c:
+                c.execute("DELETE FROM core.bridge_parcel_zone WHERE pnu = %s", (p2,))
+                c.execute("DELETE FROM core.dim_parcel WHERE pnu = %s", (p2,))
 
 
 if __name__ == "__main__":

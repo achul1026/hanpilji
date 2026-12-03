@@ -48,7 +48,8 @@ LANGUAGE sql STABLE AS $$
         SELECT b.zone_cd, b.source, b.asof FROM core.bridge_parcel_zone b JOIN k USING (pnu)
         WHERE b.overlap <> '접함'
           AND (b.source = 'V-World 토지이용계획' OR NOT EXISTS (
-                   SELECT 1 FROM core.bridge_parcel_zone v WHERE v.pnu = b.pnu AND v.source = 'V-World 토지이용계획'))
+                   SELECT 1 FROM core.bridge_parcel_zone v WHERE v.pnu = b.pnu AND v.source = 'V-World 토지이용계획'
+                                                             AND v.overlap <> '접함'))
     ), zone AS (
         SELECT string_agg(DISTINCT z.zone_name, ' · ' ORDER BY z.zone_name) AS zones,
                string_agg(DISTINCT bz.source, ' · ') AS src, max(bz.asof) AS asof
