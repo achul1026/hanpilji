@@ -45,19 +45,23 @@ CREATE TABLE IF NOT EXISTS core.fact_house_price (
 CREATE INDEX IF NOT EXISTS fact_house_price_pnu_idx ON core.fact_house_price (pnu, base_year);
 CREATE INDEX IF NOT EXISTS fact_house_price_lawd_idx ON core.fact_house_price (lawd_cd, base_year);
 
--- 실거래 단지(core.dim_complex) ↔ 공시 단지. 필지(PNU)가 같으면 같은 단지로 봄.
--- 블럭지번이라 PNU가 없는 공시 단지는 같은 법정동에서 이름(띄어쓰기 · 끝 괄호 무시)이 같은 것으로 맞춤
+-- 실거래 단지(core.dim_complex) ↔ 공시 단지. 공시 필지(PNU)가 단지의 필지(대표 지번 + 단지 건물이 선 필지,
+-- core.v_complex_parcel) 중 하나면 같은 단지로 봄. 여러 필지에 걸친 대단지는 공시 파일의 지번이 실거래 대표 지번과
+-- 다를 수 있어서(2026-12-03 마포래미안푸르지오 0줄 문의) 대표 지번 하나만 보지 않음.
+-- 그래도 못 찾으면 같은 법정동에서 이름(띄어쓰기 · 끝 괄호 무시)이 같은 공시 단지로 맞춤(블럭지번이라 PNU가 없는 단지 포함)
 CREATE OR REPLACE FUNCTION core.house_price_rows(p_complex_id text, p_year int DEFAULT NULL)
 RETURNS SETOF core.fact_house_price
 LANGUAGE sql STABLE AS $$
     WITH c AS (
         SELECT pnu, lawd_cd, regexp_replace(replace(name, ' ', ''), '\([^()]*\)$', '') AS k
         FROM core.dim_complex WHERE complex_id = p_complex_id
+    ), cp AS (
+        SELECT v.pnu FROM core.v_complex_parcel v WHERE v.complex_id = p_complex_id
     ), hit AS (
         SELECT h.* FROM core.fact_house_price h, c
         WHERE h.house_kind = '공동'
-          AND (h.pnu = c.pnu
-               OR (h.pnu IS NULL AND h.lawd_cd = c.lawd_cd
+          AND (h.pnu IN (SELECT cp.pnu FROM cp)
+               OR (h.lawd_cd = c.lawd_cd
                    AND regexp_replace(replace(h.complex_name, ' ', ''), '\([^()]*\)$', '') = c.k))
     )
     SELECT * FROM hit
@@ -67,7 +71,7 @@ $$;
 -- ── 공시가격: 단지 x 전용면적별 공시가격과 같은 면적의 최근 실거래 ──
 -- 공시가격은 그 면적 호들의 중간값 · 최저 · 최고(층 · 향마다 다름). 실거래는 해제 뺀 매매 평균(최근 p_months개월, ±p_area_tol㎡)
 -- official_ratio = 공시가격 중간값 ÷ 매매 평균 x 100. 정부의 「현실화율」과는 셈법이 달라 그대로 비교하면 안 됨
--- p_dong · p_ho를 주면 그 호 하나의 공시가격(동은 「101」 「101동」 둘 다 받음). 최대 20줄
+-- p_dong · p_ho를 주면 그 호 하나의 공시가격(동은 「101」 「101동」 「제101동」 모두 받음). 최대 20줄
 CREATE OR REPLACE FUNCTION mart.q_house_price(
     p_sigungu text, p_query text, p_area numeric DEFAULT NULL, p_dong text DEFAULT NULL, p_ho text DEFAULT NULL,
     p_months int DEFAULT 12, p_area_tol numeric DEFAULT 3)
@@ -85,8 +89,11 @@ LANGUAGE sql STABLE AS $$
         SELECT cx.complex_id, round(r.excl_area) AS area_m2, r.*
         FROM cx, LATERAL core.house_price_rows(cx.complex_id) r
         WHERE (p_area IS NULL OR abs(r.excl_area - p_area) <= p_area_tol)
-          AND (p_dong IS NULL OR regexp_replace(r.dong, '동$', '') = regexp_replace(btrim(p_dong), '동$', ''))
-          AND (p_ho IS NULL OR regexp_replace(r.ho, '호$', '') = regexp_replace(btrim(p_ho), '호$', ''))
+          -- 동 · 호는 「101」 「101동」 「제101동」, 「1001」 「1001호」 「제1001호」를 같게 봄(띄어쓰기 무시)
+          AND (p_dong IS NULL OR regexp_replace(replace(r.dong, ' ', ''), '^제|동$', '', 'g')
+                                 = regexp_replace(replace(p_dong, ' ', ''), '^제|동$', '', 'g'))
+          AND (p_ho IS NULL OR regexp_replace(replace(r.ho, ' ', ''), '^제|호$', '', 'g')
+                               = regexp_replace(replace(p_ho, ' ', ''), '^제|호$', '', 'g'))
     ), prev AS (   -- 같은 호의 한 해 전 값(다음 해 파일부터 생김)
         SELECT h.complex_id, h.area_m2, p.price AS prev_price, h.price
         FROM h JOIN core.fact_house_price p
