@@ -109,6 +109,9 @@ class WithDb(unittest.TestCase):
             c.execute("DELETE FROM ops.ingest_cursor WHERE source_id = %s AND cursor_key = %s",
                       (house_price.SOURCE, cls.SGG))
             c.execute("DELETE FROM core.fact_deal WHERE source = 't-hp'")
+            c.execute("DELETE FROM core.bridge_complex_building WHERE source = 't-hp'")
+            c.execute("DELETE FROM core.dim_building WHERE source = 't-hp'")
+            c.execute("DELETE FROM core.dim_parcel WHERE source = 't-hp'")
             c.execute("DELETE FROM core.dim_complex WHERE source = 't-hp'")
             c.execute("DELETE FROM core.dim_region WHERE source = 't-hp'")
 
@@ -141,3 +144,28 @@ class WithDb(unittest.TestCase):
         rows = self.q("SELECT complex_name, unit_count, official_median, trade_count, official_ratio "
                       "FROM mart.q_house_price(%s, '디아크리온')", self.SGG)
         self.assertEqual(rows, [("디아크리온 강남", 2, 607000000, 0, None)], "PNU가 없는 블럭지번은 이름으로 맞춤")
+
+    def test_4_multi_parcel_complex_and_je_dong(self):
+        """대단지: 공시 파일 지번(아현동 2)이 실거래 대표 지번(아현동 1)과 다르고 이름도 다름. 단지 건물이 선 필지로 찾음.
+        동은 「제101동」으로 적혀 있어도 「101」로 찾음(2026-12-03 마포래미안푸르지오 0줄 문의)"""
+        d = datetime.date.today()
+        p1, p2 = "9997010600100010000", "9997010600100020000"
+        with self.psycopg.connect(DSN) as c:
+            c.execute("INSERT INTO core.dim_complex (complex_id, name, lawd_cd, jibun, pnu, kind, source, asof) VALUES "
+                      "('t-hp3', '시험푸르지오', '9997010600', '1', %s, '아파트', 't-hp', %s)", (p1, d))
+            c.execute("INSERT INTO core.dim_parcel (pnu, lawd_cd, jibun, source, asof) VALUES (%s, '9997010600', '2', 't-hp', %s)",
+                      (p2, d))
+            c.execute("INSERT INTO core.dim_building (bld_pk, pnu, name, source, asof) VALUES ('t-hp-b1', %s, '101동', 't-hp', %s)",
+                      (p2, d))
+            c.execute("INSERT INTO core.bridge_complex_building (complex_id, bld_pk, dong_name, source, asof) "
+                      "VALUES ('t-hp3', 't-hp-b1', '101동', 't-hp', %s)", (d,))
+            c.execute("INSERT INTO core.fact_house_price (house_kind, base_year, complex_code, dong_code, ho_code, lawd_cd, pnu, "
+                      "complex_name, dong, ho, excl_area, price, source, asof) VALUES "
+                      "('공동', 2026, 't-hp-c3', 1, 1, '9997010600', %s, '시험푸르지오3단지', '제101동', '1001', 84.97, "
+                      "1500000000, 't-hp', %s)", (p2, d))
+        rows = self.q("SELECT dong, ho, official_median, area_m2, excl_area_m2::float "
+                      "FROM mart.q_house_price(%s, '시험푸르지오', NULL, '101', '1001')", self.SGG)
+        self.assertEqual(rows, [("제101동", "1001", 1500000000, 85, 84.97)], "호를 짚으면 정확한 전용면적도 줌")
+        rows = self.q("SELECT excl_area_m2 FROM mart.q_house_price(%s, '시험푸르지오')", self.SGG)
+        self.assertEqual(rows, [(None,)], "면적별 묶음에는 비움")
+
