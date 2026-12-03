@@ -93,11 +93,17 @@ LANGUAGE sql STABLE AS $$
         SELECT cx.complex_id, round(r.excl_area) AS area_m2, r.*
         FROM cx, LATERAL core.house_price_rows(cx.complex_id) r
         WHERE (p_area IS NULL OR abs(r.excl_area - p_area) <= p_area_tol)
-          -- 동 · 호는 「101」 「101동」 「제101동」, 「1001」 「1001호」 「제1001호」를 같게 봄(띄어쓰기 무시)
-          AND (p_dong IS NULL OR regexp_replace(replace(r.dong, ' ', ''), '^제|동$', '', 'g')
-                                 = regexp_replace(replace(p_dong, ' ', ''), '^제|동$', '', 'g'))
-          AND (p_ho IS NULL OR regexp_replace(replace(r.ho, ' ', ''), '^제|호$', '', 'g')
-                               = regexp_replace(replace(p_ho, ' ', ''), '^제|호$', '', 'g'))
+          -- 동 · 호는 띄어쓰기 · 「제」 · 「동」 · 「호」를 빼고 비교. 공시 파일의 동명에 단지 이름이 붙거나
+          -- (「마포 푸르지오 더 센트럴 101동」) 호명에 동이 붙어 오는(「101동 1001호」) 단지가 있어(2026-12-03 서버 확인)
+          -- 동은 끝의 같은 번호(앞이 숫자가 아닐 때)도 맞는 것으로, 호는 「…동」 앞부분을 떼고 봄
+          AND (p_dong IS NULL OR (
+                   WITH d AS (SELECT regexp_replace(replace(r.dong, ' ', ''), '^제|동$', '', 'g') AS a,
+                                     regexp_replace(replace(p_dong, ' ', ''), '^제|동$', '', 'g') AS b)
+                   SELECT d.b <> '' AND (d.a = d.b OR (right(d.a, length(d.b)) = d.b
+                                                       AND substr(d.a, length(d.a) - length(d.b), 1) !~ '[0-9]'))
+                   FROM d))
+          AND (p_ho IS NULL OR regexp_replace(regexp_replace(replace(r.ho, ' ', ''), '^.*동', ''), '^제|호$', '', 'g')
+                               = regexp_replace(regexp_replace(replace(p_ho, ' ', ''), '^.*동', ''), '^제|호$', '', 'g'))
     ), prev AS (   -- 같은 호의 한 해 전 값(다음 해 파일부터 생김)
         SELECT h.complex_id, h.area_m2, p.price AS prev_price, h.price
         FROM h JOIN core.fact_house_price p
