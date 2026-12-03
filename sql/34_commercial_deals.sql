@@ -17,16 +17,25 @@ RETURNS TABLE (contract_date date, emd text, jibun_masked text, building_type te
                scope text, period_from date, period_to date, source text, asof date, row_total bigint)
 LANGUAGE sql STABLE AS $$
     WITH k AS (
-        SELECT btrim(p_pnu) AS pnu WHERE btrim(p_pnu) ~ '^[0-9]{19}$'
+        -- 한필지 필지 목록(core.dim_parcel)에 있는 필지만. 형식만 맞는 잘못된 번호로 그 동 거래가 나오지 않게
+        SELECT p.pnu::text AS pnu FROM core.dim_parcel p WHERE p.pnu = btrim(p_pnu) AND btrim(p_pnu) ~ '^[0-9]{19}$'
     ), win AS (
         SELECT (current_date - make_interval(months => greatest(1, least(coalesce(p_months, 24), 120))))::date AS d_from,
                current_date AS d_to
-    ), pz AS (   -- 이 필지의 용도지역 이름(토지이용계획 · 건축물대장 지역지구 · 토지특성 용도지역 1 · 2)
+    ), bz AS (   -- 이 필지의 용도지역: q_parcel_card와 같은 순서. V-World 토지이용계획이 있으면 그것만(접함 제외)
         SELECT replace(z.zone_name, ' ', '') AS name FROM core.bridge_parcel_zone b JOIN k USING (pnu)
-        JOIN core.dim_zone z USING (zone_cd) WHERE b.overlap <> '접함'
-        UNION
-        SELECT replace(z.zone_name, ' ', '') FROM core.fact_land_char c JOIN k USING (pnu)
+        JOIN core.dim_zone z USING (zone_cd)
+        WHERE b.overlap <> '접함'
+          AND (b.source = 'V-World 토지이용계획' OR NOT EXISTS (
+                   SELECT 1 FROM core.bridge_parcel_zone v WHERE v.pnu = b.pnu AND v.source = 'V-World 토지이용계획'))
+    ), pz AS (   -- 위가 없으면 토지특성 최신 해의 용도지역 1 · 2
+        SELECT name FROM bz
+        UNION ALL
+        SELECT replace(z.zone_name, ' ', '')
+        FROM (SELECT c.zone_cd1, c.zone_cd2 FROM core.fact_land_char c JOIN k USING (pnu)
+              ORDER BY c.base_year DESC LIMIT 1) c
         JOIN core.dim_zone z ON z.zone_cd IN (c.zone_cd1, c.zone_cd2)
+        WHERE NOT EXISTS (SELECT 1 FROM bz)
     ), d AS (
         SELECT f.contract_date, g.emd, f.amount, f.area, f.floor, f.build_year, f.source, f.asof,
                nullif(btrim(r.row_data->>'jibun'), '') AS jibun,
