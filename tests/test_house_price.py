@@ -169,3 +169,20 @@ class WithDb(unittest.TestCase):
         rows = self.q("SELECT excl_area_m2 FROM mart.q_house_price(%s, '시험푸르지오')", self.SGG)
         self.assertEqual(rows, [(None,)], "면적별 묶음에는 비움")
 
+    def test_5_dong_with_complex_name_and_ho_with_dong(self):
+        """공시 파일 표기: 동명 「시험 센트럴 101동」 · 호명 「101동 1001」, 다른 동 「1101동」은 걸리지 않아야 함(2026-12-03 서버 확인)"""
+        d = datetime.date.today()
+        with self.psycopg.connect(DSN) as c:
+            c.execute("INSERT INTO core.dim_complex (complex_id, name, lawd_cd, jibun, pnu, kind, source, asof) VALUES "
+                      "('t-hp4', '시험센트럴', '9997010600', '3', '9997010600100030000', '아파트', 't-hp', %s)", (d,))
+            c.execute("INSERT INTO core.fact_house_price (house_kind, base_year, complex_code, dong_code, ho_code, lawd_cd, pnu, "
+                      "complex_name, dong, ho, excl_area, price, source, asof) VALUES "
+                      "('공동', 2026, 't-hp-c4', 1, 1, '9997010600', '9997010600100030000', '시험센트럴', '시험 센트럴 101동', "
+                      "'101동 1001', 42.16, 700000000, 't-hp', %s), "
+                      "('공동', 2026, 't-hp-c4', 2, 1, '9997010600', '9997010600100030000', '시험센트럴', '시험 센트럴 1101동', "
+                      "'1101동 1001', 42.16, 710000000, 't-hp', %s)", (d, d))
+        rows = self.q("SELECT ho, official_median FROM mart.q_house_price(%s, '시험센트럴', NULL, '101', '1001')", self.SGG)
+        self.assertEqual(rows, [("101동 1001", 700000000)])
+        rows = self.q("SELECT ho FROM mart.q_house_price(%s, '시험센트럴', NULL, '101동', '1001호')", self.SGG)
+        self.assertEqual(rows, [("101동 1001",)])
+
