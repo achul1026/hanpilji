@@ -180,9 +180,15 @@ class WithDb(unittest.TestCase):
                       "('공동', 2026, 't-hp-c4', 1, 1, '9997010600', '9997010600100030000', '시험센트럴', '시험 센트럴 101동', "
                       "'101동 1001', 42.16, 700000000, 't-hp', %s), "
                       "('공동', 2026, 't-hp-c4', 2, 1, '9997010600', '9997010600100030000', '시험센트럴', '시험 센트럴 1101동', "
-                      "'1101동 1001', 42.16, 710000000, 't-hp', %s)", (d, d))
+                      "'1101동 1001', 42.16, 710000000, 't-hp', %s), "
+                      "('공동', 2026, 't-hp-c4', 1, 2, '9997010600', '9997010600100030000', '시험센트럴', '시험 센트럴 101동', "
+                      "'101동 1002', 42.16, 720000000, 't-hp', %s)", (d, d, d))
         rows = self.q("SELECT ho, official_median FROM mart.q_house_price(%s, '시험센트럴', NULL, '101', '1001')", self.SGG)
         self.assertEqual(rows, [("101동 1001", 700000000)])
         rows = self.q("SELECT ho FROM mart.q_house_price(%s, '시험센트럴', NULL, '101동', '1001호')", self.SGG)
         self.assertEqual(rows, [("101동 1001",)])
+        rows = self.q("SELECT ho FROM mart.q_house_price(%s, '시험센트럴', NULL, NULL, '101동 1001호')", self.SGG)
+        self.assertEqual(rows, [("101동 1001",)], "동을 안 줘도 호에 붙은 동으로 거름(1101동 · 1002호는 빠짐)")
+        rows = self.q("SELECT ho FROM mart.q_house_price(%s, '시험센트럴', NULL, NULL, '1001')", self.SGG)
+        self.assertEqual(sorted(rows), [("101동 1001",), ("1101동 1001",)], "동 없이 호만 주면 모든 동의 그 호")
 
