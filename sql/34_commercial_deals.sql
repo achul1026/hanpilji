@@ -27,7 +27,8 @@ LANGUAGE sql STABLE AS $$
         JOIN core.dim_zone z USING (zone_cd)
         WHERE b.overlap <> '접함'
           AND (b.source = 'V-World 토지이용계획' OR NOT EXISTS (
-                   SELECT 1 FROM core.bridge_parcel_zone v WHERE v.pnu = b.pnu AND v.source = 'V-World 토지이용계획'))
+                   SELECT 1 FROM core.bridge_parcel_zone v WHERE v.pnu = b.pnu AND v.source = 'V-World 토지이용계획'
+                                                             AND v.overlap <> '접함'))
     ), pz AS (   -- 위가 없으면 토지특성 최신 해의 용도지역 1 · 2
         SELECT name FROM bz
         UNION ALL

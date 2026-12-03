@@ -96,6 +96,23 @@ class CommercialDeals(unittest.TestCase):
         self.assertEqual(self.rows("역삼동 601"), [], "PNU가 아니면 0줄")
         self.assertEqual(self.rows("9996210100106020000"), [], "형식은 맞아도 필지 목록에 없는 번호면 0줄")
 
+    def test_touching_vworld_row_does_not_hide_building_zone(self):
+        """V-World 줄이 「접함」뿐이면 건축물대장 지역지구(일반상업)를 씀"""
+        p2 = "9996210100106030000"
+        t = datetime.date.today()
+        with self.psycopg.connect(DSN) as c:
+            c.execute("INSERT INTO core.dim_parcel (pnu, lawd_cd, jibun, source, asof) VALUES (%s, '9996210100', '603', 't-cd', %s)",
+                      (p2, t))
+            c.execute("INSERT INTO core.bridge_parcel_zone (pnu, zone_cd, overlap, source, asof) "
+                      "VALUES (%s, 'T-CD2', '접함', 'V-World 토지이용계획', %s), (%s, 'T-CD1', '포함', '건축물대장', %s)",
+                      (p2, t, p2, t))
+        try:
+            self.assertEqual([r["building_use"] for r in self.rows(p2, 24, True)], ["업무"])
+        finally:
+            with self.psycopg.connect(DSN) as c:
+                c.execute("DELETE FROM core.bridge_parcel_zone WHERE pnu = %s", (p2,))
+                c.execute("DELETE FROM core.dim_parcel WHERE pnu = %s", (p2,))
+
 
 if __name__ == "__main__":
     unittest.main()
