@@ -72,14 +72,18 @@ $$;
 -- 공시가격은 그 면적 호들의 중간값 · 최저 · 최고(층 · 향마다 다름). 실거래는 해제 뺀 매매 평균(최근 p_months개월, ±p_area_tol㎡)
 -- official_ratio = 공시가격 중간값 ÷ 매매 평균 x 100. 정부의 「현실화율」과는 셈법이 달라 그대로 비교하면 안 됨
 -- p_dong · p_ho를 주면 그 호 하나의 공시가격(동은 「101」 「101동」 「제101동」 모두 받음). 최대 20줄
-CREATE OR REPLACE FUNCTION mart.q_house_price(
+-- excl_area_m2: 호를 짚었을 때 그 호의 정확한 전용면적(공시가격 파일 값, 소수 둘째 자리). area_m2는 반올림 값(2026-12-03 추가)
+-- 열이 바뀌어 DROP · CREATE가 필요함. 그 사이 함수가 비지 않게 한 트랜잭션으로
+BEGIN;
+DROP FUNCTION IF EXISTS mart.q_house_price(text, text, numeric, text, text, int, numeric);
+CREATE FUNCTION mart.q_house_price(
     p_sigungu text, p_query text, p_area numeric DEFAULT NULL, p_dong text DEFAULT NULL, p_ho text DEFAULT NULL,
     p_months int DEFAULT 12, p_area_tol numeric DEFAULT 3)
 RETURNS TABLE (complex_name text, kind text, area_m2 numeric, dong text, ho text,
                unit_count bigint, official_median bigint, official_min bigint, official_max bigint,
                official_yoy_pct numeric, base_year smallint,
                trade_count bigint, trade_avg bigint, official_ratio numeric,
-               period_from date, period_to date, source text, asof date, row_total bigint)
+               period_from date, period_to date, source text, asof date, excl_area_m2 numeric, row_total bigint)
 LANGUAGE sql STABLE AS $$
     WITH cx AS (
         SELECT f.complex_id, f.name, x.kind FROM core.find_complex(p_sigungu, p_query) f
@@ -103,7 +107,8 @@ LANGUAGE sql STABLE AS $$
         SELECT h.complex_id, h.area_m2,
                CASE WHEN p_ho IS NOT NULL THEN h.dong END AS dong, CASE WHEN p_ho IS NOT NULL THEN h.ho END AS ho,
                count(*) AS n, (percentile_disc(0.5) WITHIN GROUP (ORDER BY h.price))::bigint AS med,
-               min(h.price) AS lo, max(h.price) AS hi, max(h.base_year) AS yr, max(h.asof) AS asof
+               min(h.price) AS lo, max(h.price) AS hi, max(h.base_year) AS yr, max(h.asof) AS asof,
+               CASE WHEN p_ho IS NOT NULL THEN max(h.excl_area) END AS excl
         FROM h GROUP BY 1, 2, 3, 4
     ), yoy AS (
         SELECT complex_id, area_m2, round((sum(price)::numeric / sum(prev_price) - 1) * 100, 1) AS pct
@@ -123,7 +128,7 @@ LANGUAGE sql STABLE AS $$
            CASE WHEN t.avg_amt > 0 THEN round(one.med::numeric / t.avg_amt * 100, 1) END,
            win.d_from, win.d_to,
            '국토교통부 주택 공시가격 정보(' || one.yr || '년 1월 1일 기준) · 국토교통부 ' || cx.kind || ' 매매 실거래가',
-           one.asof, count(*) OVER ()
+           one.asof, one.excl, count(*) OVER ()
     FROM one JOIN cx USING (complex_id)
     JOIN t USING (complex_id, area_m2)
     LEFT JOIN yoy USING (complex_id, area_m2)
@@ -136,3 +141,4 @@ ALTER FUNCTION mart.q_house_price(text, text, numeric, text, text, int, numeric)
 ALTER FUNCTION mart.q_house_price(text, text, numeric, text, text, int, numeric) SET search_path = pg_catalog, public;
 REVOKE EXECUTE ON FUNCTION mart.q_house_price(text, text, numeric, text, text, int, numeric) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION mart.q_house_price(text, text, numeric, text, text, int, numeric) TO hanpilji_gpt;
+COMMIT;

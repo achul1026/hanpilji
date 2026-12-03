@@ -163,6 +163,9 @@ class WithDb(unittest.TestCase):
                       "complex_name, dong, ho, excl_area, price, source, asof) VALUES "
                       "('공동', 2026, 't-hp-c3', 1, 1, '9997010600', %s, '시험푸르지오3단지', '제101동', '1001', 84.97, "
                       "1500000000, 't-hp', %s)", (p2, d))
-        rows = self.q("SELECT dong, ho, official_median FROM mart.q_house_price(%s, '시험푸르지오', NULL, '101', '1001')", self.SGG)
-        self.assertEqual(rows, [("제101동", "1001", 1500000000)])
+        rows = self.q("SELECT dong, ho, official_median, area_m2, excl_area_m2::float "
+                      "FROM mart.q_house_price(%s, '시험푸르지오', NULL, '101', '1001')", self.SGG)
+        self.assertEqual(rows, [("제101동", "1001", 1500000000, 85, 84.97)], "호를 짚으면 정확한 전용면적도 줌")
+        rows = self.q("SELECT excl_area_m2 FROM mart.q_house_price(%s, '시험푸르지오')", self.SGG)
+        self.assertEqual(rows, [(None,)], "면적별 묶음에는 비움")
 
