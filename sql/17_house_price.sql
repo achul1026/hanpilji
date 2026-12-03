@@ -91,14 +91,16 @@ LANGUAGE sql STABLE AS $$
         LIMIT 5
     ), h AS (
         SELECT cx.complex_id, round(r.excl_area) AS area_m2, r.*
-        FROM cx, LATERAL core.house_price_rows(cx.complex_id) r
+        FROM cx, LATERAL core.house_price_rows(cx.complex_id) r,
+             -- 동을 따로 안 주고 호에 「101동 1001호」처럼 붙여 주면 그 동을 동 조건으로 씀
+             (SELECT coalesce(p_dong, substring(replace(coalesce(p_ho, ''), ' ', '') FROM '^(.+)동')) AS dong) k
         WHERE (p_area IS NULL OR abs(r.excl_area - p_area) <= p_area_tol)
           -- 동 · 호는 띄어쓰기 · 「제」 · 「동」 · 「호」를 빼고 비교. 공시 파일의 동명에 단지 이름이 붙거나
           -- (「마포 푸르지오 더 센트럴 101동」) 호명에 동이 붙어 오는(「101동 1001호」) 단지가 있어(2026-12-03 서버 확인)
           -- 동은 끝의 같은 번호(앞이 숫자가 아닐 때)도 맞는 것으로, 호는 「…동」 앞부분을 떼고 봄
-          AND (p_dong IS NULL OR (
+          AND (k.dong IS NULL OR (
                    WITH d AS (SELECT regexp_replace(replace(r.dong, ' ', ''), '^제|동$', '', 'g') AS a,
-                                     regexp_replace(replace(p_dong, ' ', ''), '^제|동$', '', 'g') AS b)
+                                     regexp_replace(replace(k.dong, ' ', ''), '^제|동$', '', 'g') AS b)
                    SELECT d.b <> '' AND (d.a = d.b OR (right(d.a, length(d.b)) = d.b
                                                        AND substr(d.a, length(d.a) - length(d.b), 1) !~ '[0-9]'))
                    FROM d))
